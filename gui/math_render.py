@@ -1,6 +1,7 @@
 """数式の画像化と、Markdown の一時文書への組込み（Issue #123）。
 
-``build_markdown_doc`` は ``split_math`` → ``setMarkdown`` → ``math:`` 画像の差し替えを行う。描けた式は
+``build_markdown_doc`` は ``split_math`` → ``neutralize_html``（閉じない生の HTML などで Qt が後続の文字を
+消さないようにする）→ ``setMarkdown`` → ``math:`` 画像の差し替えを行う。描けた式は
 SVG をラスタにした画像（ベースラインを本文に揃える透明な余白付き）、描けない式（モジュールが無効・
 変換中・エラー・エンジンが使えない・上限超え）は等幅・灰色の LaTeX ソースにする。
 """
@@ -22,6 +23,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from common import mathjax_install
 from common.mathmd import MATH_SCHEME, split_math
+from common.mdhtml import neutralize_html
 from gui import math_engine as _me
 from gui.math_engine import MathKey
 
@@ -182,6 +184,7 @@ def build_markdown_doc(
     呼び出し側は挿入先の doc へ addResource してから insertFragment する（逆だと QTextBrowser の
     loadResource が壊れた画像をキャッシュする）。"""
     text, spans = split_math(md, skip_line=skip_line)
+    text = neutralize_html(text, literal_line=skip_line)   # 数式は画像の参照になった後なので TeX には触れない
     by_key = {s.key: s for s in spans}
     doc = QTextDocument()
     doc.setDefaultFont(font)

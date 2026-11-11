@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from common import mathjax_install
 from common.mathmd import split_math
+from common.mdhtml import KEEP_NAMES
 from gui import math_render
 from gui.math_engine import MathEngine, MathPrefs, MathResult
 from gui.math_render import (
@@ -272,6 +273,61 @@ def test_markers_are_untouched_in_tool_lines():
                        skip_line=lambda ln: ln.startswith("🔧 "))
     assert "echo $x$" in doc.toPlainText()
     assert len(_objects(doc)) == 1
+
+
+# ---- 生の HTML で後続の文字が消えない（common/mdhtml.neutralize_html） ----
+
+_AFTER = "\n\nafter text `code1`\n"
+_RAW_HTML_CASES = [
+    "| 方法 | 結果 |\n|---|---|\n| X と Y を別々にフィット | div1: X 9.76578 Hz<br>div3: X 9.76579 Hz |",
+    "x<br>y", "x<BR>y", "x<hr>y", "use <label> here", "x </div> y", "Vec<Vec<u8>> x",
+    '<div class="x\nmore', "<pre\nmore", "<pre>\nfoo", "x <a href=x/>t</a> y",
+    "<div>\n`x<y`\n</div>", "<summary>S</summary> rest\n`c<d>` z", "- > <div><https://e.x></div> y",
+    "<pre>x</pre> y `a<b`", "<textarea>x</textarea> y <https://e.com>",
+    "<br />\n`c<d>` z", "- > <br />\n  > `c<d>`", "a\n<hr />\n`c<d>` z",
+    "# Title `\ntext <br> more `", "- a `\n- b <br> c `", "foo `bar\nbaz` <br> `qux`",
+    "x ](<br>) y", "[x](<b>)y</b> z", "x <script>a</script> y", "x <!-- c --> y",
+    "<b><i>x</b></i> y", "x <b>a `c<d>` b</b> z", "x <b>a\nb</b> y",
+    "🔧 Bash  echo \"<br>\"",
+]
+
+
+@pytest.mark.parametrize("md", _RAW_HTML_CASES)
+def test_raw_html_keeps_following_text(md):
+    doc, _, _ = _build(md + _AFTER, FakeEngine(), skip_line=lambda ln: ln.startswith("🔧 "))
+    plain = doc.toPlainText()
+    assert "after text" in plain and "code1" in plain, plain
+
+
+@pytest.mark.parametrize("name", KEEP_NAMES)
+def test_kept_tag_at_line_start_starts_no_html_block(name):
+    doc, _, _ = _build(f"<{name}>x</{name}> rest `c<d>`" + _AFTER, FakeEngine())
+    plain = doc.toPlainText()
+    assert plain.startswith("x rest c<d>") and "after text" in plain, plain
+
+
+def test_br_in_table_cell_is_line_break():
+    doc, _, _ = _build("| a | b |\n|---|---|\n| r1 | x<br>y |" + _AFTER, FakeEngine())
+    texts = []
+    block = doc.begin()
+    while block.isValid():
+        texts.append(block.text())
+        block = block.next()
+    assert "x" + math_render.LINE_SEP + "y" in texts, texts       # toPlainText ではセルの境界と区別できない
+
+
+def test_kept_pair_is_bold_and_escaped_pair_keeps_order():
+    doc, _, _ = _build("x <b>y</b> z", FakeEngine())
+    assert doc.toPlainText() == "x y z"
+    weights = {}
+    it = doc.begin().begin()
+    while not it.atEnd():
+        frag = it.fragment()
+        weights[frag.text()] = frag.charFormat().fontWeight()
+        it += 1
+    assert weights["y"] >= QFont.Weight.Bold
+    doc, _, _ = _build("x <b>a `c` b</b> z", FakeEngine())
+    assert doc.toPlainText() == "x <b>a c b</b> z"
 
 
 def test_property_constants_distinct():
