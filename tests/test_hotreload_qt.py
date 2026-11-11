@@ -675,6 +675,33 @@ def test_do_restart_aborts_before_side_effects_when_busy(window, monkeypatch):
     assert logged[0][3].startswith("reload-busy:")
 
 
+def test_do_restart_never_opens_a_console_on_windows(window, monkeypatch, tmp_path):
+    """Windows の再起動は python.exe から起動されていても pythonw・窓なし（窓を閉じると GUI が落ちる）。"""
+    from PySide6.QtWidgets import QApplication
+
+    from devtools import qt_integration
+    from llm_bridge import session
+
+    (tmp_path / "python.exe").write_bytes(b"")
+    (tmp_path / "pythonw.exe").write_bytes(b"")
+    monkeypatch.setattr(qt_integration.sys, "platform", "win32")
+    monkeypatch.setattr(qt_integration.sys, "executable", str(tmp_path / "python.exe"))
+    monkeypatch.setattr(session, "save_all", lambda w: ([], []))
+    monkeypatch.setattr(qt_integration, "write_manifest", lambda w: None)
+    spawned = []
+    monkeypatch.setattr(qt_integration.subprocess, "Popen",
+                        lambda argv, **k: spawned.append((argv, k)))
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+
+    window._hotreload._do_restart("cmd-w")
+
+    assert len(spawned) == 1
+    argv, kwargs = spawned[0]
+    assert argv[0] == str(tmp_path / "pythonw.exe")
+    assert argv[-1] == "--resume-session"
+    assert kwargs == {"creationflags": getattr(qt_integration.subprocess, "CREATE_NO_WINDOW", 0)}
+
+
 def test_dev_menu_has_no_keyboard_shortcut(window):
     """Issue #101 E-5: 開発メニューの項目にはショートカットを割り当てない（誤操作防止）。"""
     from PySide6.QtGui import QAction, QKeySequence

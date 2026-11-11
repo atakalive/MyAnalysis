@@ -314,7 +314,7 @@ def test_report_startup_failure_messages(monkeypatch):
     cases = [
         (RegistryError("x"), ["datasets.local.json"], []),
         (ModuleNotFoundError("No module named 'PySide6'", name="PySide6"),
-         ["PySide6", "pip install -r requirements.txt"], []),
+         ["PySide6", crashlog._requirements_command()], []),
         (ImportError("DLL load failed while importing QtWidgets",
                      name="PySide6.QtWidgets"),
          ["DLL load failed"], ["pip install"]),
@@ -330,6 +330,16 @@ def test_report_startup_failure_messages(monkeypatch):
             assert m in shown[0], (exc, m)
         for m in must_not:
             assert m not in shown[0], (exc, m)
+
+
+def test_missing_module_hint_targets_running_python():
+    """素の pip install は venv に入らないので、動いている Python の完全なコマンドを出す。"""
+    from pathlib import Path
+
+    from common.proc import pip_command
+
+    requirements = Path(crashlog.__file__).resolve().parent.parent / "requirements.txt"
+    assert crashlog._requirements_command() == pip_command("install", "-r", str(requirements))
 
 
 def test_show_fatal_falls_back_to_stderr(monkeypatch, capsys):

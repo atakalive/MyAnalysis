@@ -51,6 +51,15 @@ def _isolate_pc_local_state(monkeypatch, tmp_path):
     monkeypatch.setenv("MYANALYSIS_SETUP_HOME", str(tmp_path / "installer-state"))
     monkeypatch.setenv("MYANALYSIS_BACKENDS_DIR", str(tmp_path / "backends"))
     from llm_bridge import paths as lb_paths
+
+    # コマンドのキューとログ（data/llm_state）。実物のままだと、動いている GUI がテストの
+    # コマンドを取って実行してしまう（test_rename_dataset の rename-dataset が届いていた）。
+    def _state_dir():
+        p = tmp_path / "llm_state"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    monkeypatch.setattr(lb_paths, "global_state_dir", _state_dir)
     monkeypatch.setattr(
         lb_paths, "last_window_path", lambda: tmp_path / "last_window.json"
     )

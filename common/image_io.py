@@ -9,7 +9,7 @@ image.
 Design notes:
 - tifffile / PIL are imported lazily inside the per-extension loaders so the
   core module has no hard image-library dependency; a missing library yields a
-  graceful ImportError pointing at `pip install ...`.
+  graceful ImportError with the pip command for the running Python.
 - `is_rgb` is decided by PIXEL STRUCTURE (a sample-derived C axis of size 3/4
   with no T/Z), not by the source library, so the same colour image opened as
   .png or .tif renders identically.
@@ -155,8 +155,10 @@ def _load_tiff(p: Path) -> tuple[np.ndarray, ImageMeta]:
     try:
         import tifffile
     except ImportError as e:
+        from common.proc import pip_command
         raise ImportError(
-            "tifffile is required to open TIFF images. Run: pip install tifffile"
+            "tifffile is required to open TIFF images. Run: "
+            + pip_command("install", "tifffile")
         ) from e
     with tifffile.TiffFile(str(p)) as tf:
         s = tf.series[0]
@@ -183,8 +185,10 @@ def _load_pil(p: Path) -> tuple[np.ndarray, ImageMeta]:
     try:
         from PIL import Image as PILImage
     except ImportError as e:
+        from common.proc import pip_command
         raise ImportError(
-            "Pillow is required to load images from a path. Run: pip install Pillow"
+            "Pillow is required to load images from a path. Run: "
+            + pip_command("install", "Pillow")
         ) from e
     # マウント上では PIL に path を渡すと realpath→WinError 1005。逐次読みしたバイト列を
     # BytesIO で渡して realpath を回避する（common.mount_compat 参照）。

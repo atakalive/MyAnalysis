@@ -1172,6 +1172,16 @@ def test_try_push_is_serialized_by_push_lock(env, monkeypatch):
             t.join(5.0)
 
 
+def test_client_missing_boto3_names_the_running_python(monkeypatch):
+    """素の pip install は venv に入らないので、動いている Python の完全なコマンドを案内する。"""
+    from common.proc import pip_command
+
+    monkeypatch.setitem(sys.modules, "boto3", None)          # import boto3 → ImportError
+    with pytest.raises(RuntimeError) as info:
+        _REAL_CLIENT({"endpoint": "https://example.invalid"})
+    assert pip_command("install", "boto3") in str(info.value)
+
+
 def test_client_disables_retries(monkeypatch):
     rec = {}
     boto3 = types.ModuleType("boto3")

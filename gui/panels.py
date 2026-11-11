@@ -164,8 +164,10 @@ class ImagePanel(QWidget):
             try:
                 from PIL import Image as PILImage
             except ImportError as e:
+                from common.proc import pip_command
                 raise ImportError(
-                    "Pillow is required to load images from a path. Run: pip install Pillow"
+                    "Pillow is required to load images from a path. Run: "
+                    + pip_command("install", "Pillow")
                 ) from e
             # マウント上では PIL に path を渡すと realpath→WinError 1005。逐次読みした
             # バイト列を BytesIO で渡して realpath を回避する（common.mount_compat 参照）。

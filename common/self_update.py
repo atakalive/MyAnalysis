@@ -24,13 +24,12 @@
 from __future__ import annotations
 
 import os
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from common import git
-from common.proc import CommandResult, run_capture
+from common.proc import CommandResult, console_python, run_capture
 
 UPDATE_URL = "https://github.com/atakalive/MyAnalysis.git"
 UPDATE_BRANCH = "main"
@@ -145,12 +144,7 @@ def _requirements_changed(repo: Path, base: str, after: str) -> bool:
 def python_for_pip() -> str:
     """pip を実行する Python。pythonw（run.bat の窓なし起動）なら隣の python.exe を使う
     （窓は no_window_kwargs で出さない）。"""
-    exe = Path(sys.executable)
-    if exe.name.lower() == "pythonw.exe":
-        console = exe.with_name("python.exe")
-        if console.is_file():
-            return str(console)
-    return str(exe)
+    return console_python()
 
 
 def _run_pip(repo: Path) -> CommandResult:

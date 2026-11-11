@@ -149,9 +149,9 @@ _MSG_TOO_OLD = (
 )
 _MSG_MISSING_MODULE = (
     "A required package is missing: {module}\n"
-    "Install the dependencies: pip install -r requirements.txt\n"
+    "Install the dependencies (or run setup again): {command}\n"
     "必要なパッケージがありません: {module}\n"
-    "依存パッケージを入れてください: pip install -r requirements.txt"
+    "依存パッケージを入れてください（setup をやり直しても入ります）: {command}"
 )
 _MSG_REGISTRY = (
     "The dataset registry datasets.local.json is corrupt:\n{error}\n"
@@ -260,6 +260,16 @@ def require_python(
     sys.exit(1)
 
 
+def _requirements_command() -> str:
+    """動いている Python（venv）に依存を入れるコマンド。作れなければ素のコマンド。never raise。"""
+    try:
+        from common.proc import pip_command
+        requirements = Path(__file__).resolve().parent.parent / "requirements.txt"
+        return pip_command("install", "-r", str(requirements))
+    except Exception:  # noqa: BLE001 — 起動失敗の案内そのものを止めない
+        return "pip install -r requirements.txt"
+
+
 def report_startup_failure(exc: BaseException) -> None:
     """起動時の例外を記録し（install 済みの excepthook 経由）、原因を示す。never raise。"""
     try:
@@ -272,7 +282,8 @@ def report_startup_failure(exc: BaseException) -> None:
         if isinstance(registry_error, type) and isinstance(exc, registry_error):
             text = _MSG_REGISTRY.format(error=exc)
         elif isinstance(exc, ModuleNotFoundError):
-            text = _MSG_MISSING_MODULE.format(module=exc.name or str(exc))
+            text = _MSG_MISSING_MODULE.format(module=exc.name or str(exc),
+                                              command=_requirements_command())
         else:
             text = _MSG_GENERIC.format(error=f"{type(exc).__name__}: {exc}")
         text += _MSG_DETAILS.format(log_dir=_default_log_dir())

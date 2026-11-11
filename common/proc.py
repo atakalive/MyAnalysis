@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,26 @@ def no_window_kwargs() -> dict:
     if sys.platform == "win32":
         return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     return {}
+
+
+def console_python() -> str:
+    """コマンドに使う、動いている Python。pythonw（Windows の窓なし GUI）なら隣の python.exe。"""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        console = exe.with_name("python.exe")
+        if console.is_file():
+            return str(console)
+    return str(exe)
+
+
+def pip_command(*args: str) -> str:
+    """利用者に見せる pip のコマンド。動いている Python（venv）に入れる完全なコマンドにする。
+
+    素の ``pip install`` は PATH 上の別の Python に入り、アプリの venv には入らない。"""
+    argv = [console_python(), "-m", "pip", *args]
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(argv)
+    return shlex.join(argv)
 
 
 # npm シム内の "%dp0%\..." / "%~dp0\..." 参照（cmd-shim が生成する 2 形式）。

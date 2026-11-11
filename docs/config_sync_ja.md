@@ -9,7 +9,7 @@ Cloudflare R2（オブジェクトストレージ）を使って、PC 間で次�
 
 ## 1 台目のセットアップ
 
-1. venv を有効にして `python -m pip install boto3`（GUI と同じ Python に入れる。別の Python に入れると自動同期が黙って何もしない）。
+1. 必要なパッケージ（boto3）はアプリと一緒に入る（setup・**ヘルプ → MyAnalysis を更新**）。以下の `python` で始まるコマンドは、README のとおり `.venv` を有効にしてから実行する（別の Python では動かない）。
 2. Cloudflare のダッシュボードで R2 のバケットを作る（**必ず非公開**）。
 3. R2 の API トークンを作る。権限は「オブジェクトの読み取りと書き込み」（Object Read & Write）を**そのバケットに限定**する。表示される Access Key ID と Secret を控える。
 4. `.env` に書く（**行末にコメントを付けない**）。
@@ -26,7 +26,7 @@ Cloudflare R2（オブジェクトストレージ）を使って、PC 間で次�
 
 ## 2 台目以降
 
-1. README の [QuickStart](../README_ja.md#quickstart) のインストールを行い、`MyAnalysis` フォルダで `.venv\Scripts\python -m pip install boto3`。
+1. README の [QuickStart](../README_ja.md#quickstart) のインストールを行う（boto3 も一緒に入る）。
 2. `.env` に 1 台目と同じ R2 の 4 行（`R2_PREFIX` を変えた場合はそれも）を書く。
 3. **AI エンジンの設定（GUI の「適用」・「追加」/「削除」）や雛形のコピーをする前に** `.venv\Scripts\python -m llm_bridge config-pull` を実行する（R2 を設定してから GUI を起動すれば、起動時の同期でも取り込まれる）。先に設定ファイルを作ると、更新時刻が新しい方が勝つ規則により、その最小限の内容が他の PC の設定を上書きしてしまう。
 4. 各データセットを、この PC のパスで登録する（→ [別の PC で使う](usage_ja.md#別の-pc-で使う)）。同期で届いた登録は **ファイル → データセットを開く…** の一覧に「このホストにパス無し」で出るので、その行の **この PC のパスを登録…** でフォルダを選べばよい。

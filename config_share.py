@@ -168,8 +168,11 @@ def _client(creds: dict):
         import boto3
         from botocore.config import Config
     except ImportError as e:
+        from common.proc import pip_command
         raise RuntimeError(
-            "boto3 が未導入です。R2 同期を使うには `pip install boto3` してください。"
+            "boto3 が入っていません。R2 同期を使うには "
+            f"{pip_command('install', 'boto3')} を実行してください"
+            "（setup をやり直しても入ります）。"
         ) from e
     return boto3.client(
         "s3",

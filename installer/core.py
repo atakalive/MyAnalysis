@@ -396,6 +396,11 @@ def venv_python(repo):
     return Path(repo) / (".venv/Scripts/python.exe" if sys.platform == "win32" else ".venv/bin/python")
 
 
+def gui_python(repo):
+    """Windows GUI runs under pythonw: closing a console window would kill it."""
+    return Path(repo) / ".venv/Scripts/pythonw.exe" if sys.platform == "win32" else venv_python(repo)
+
+
 def select_target(explicit=None, source=None):
     if explicit:
         return Path(explicit).expanduser().absolute()
@@ -658,6 +663,22 @@ for text in __import__("pathlib").Path(__import__("sys").argv[1]).read_text().sp
  if text.strip() and not text.lstrip().startswith("#"): visit(text)
 print(json.dumps(dict(missing=missing,conflicts=conflicts,installed={k:d.version for k,d in all_dists.items()})))
 '''
+# Installed distributions (other than the changed ones) whose requirements reject a planned version.
+CHANGE_PROBE = r'''
+import importlib.metadata as m,json,sys
+from pip._vendor.packaging.requirements import Requirement
+from pip._vendor.packaging.utils import canonicalize_name
+changes=json.loads(sys.argv[1]); broken=[]
+for d in m.distributions():
+ name=d.metadata["Name"]
+ if not name or canonicalize_name(name) in changes: continue
+ for text in d.requires or []:
+  r=Requirement(text)
+  if r.marker and not r.marker.evaluate({"extra":""}): continue
+  new=changes.get(canonicalize_name(r.name))
+  if new is not None and r.specifier and not r.specifier.contains(new,prereleases=True): broken.append(name+" requires "+text)
+print(json.dumps(sorted(set(broken))))
+'''
 IMPORT_PROBE = "import PySide6.QtCore, PySide6.QtWidgets, pyqtgraph, numpy, pandas, matplotlib, PIL; print('imports OK')"
 QT_PROBE = "from PySide6.QtWidgets import QApplication; app=QApplication([]); app.processEvents(); print('Qt OK')"
 
@@ -679,25 +700,36 @@ def ensure_dependencies(repo, python):
     if probe["missing"]:
         setup = repo / "data/setup"
         setup.mkdir(parents=True, exist_ok=True)
-        constraints = setup / "constraints.txt"
-        # Exact constraints prevent pip from silently updating any existing distribution.
-        constraints.write_text("\n".join(f"{k}=={v}" for k, v in sorted(probe["installed"].items())), encoding="utf-8")
         report = setup / "resolution.json"
         wheels = setup / "wheels"
         wheels.mkdir(exist_ok=True)
         args = [str(python), "-m", "pip", "--disable-pip-version-check"]
-        opts = ["--only-binary=:all:", "--no-input", "--timeout=60", "--retries=2", "-c", str(constraints), "-r", str(requirements)]
-        pip_run([*args, "install", "--dry-run", "--report", str(report), *opts])
-        resolution = read_json(report)
-        additions = resolution.get("install", [])
+        net = ["--only-binary=:all:", "--no-input", "--timeout=60", "--retries=2"]
+        # Resolve without pins: pip keeps every installed distribution that still satisfies
+        # the requirements. Exact pins here would make an unavoidable change (boto3 needs
+        # python-dateutil<3) unsatisfiable, and pip would then fetch every old release.
+        pip_run([*args, "install", "--dry-run", "--report", str(report), *net, "-r", str(requirements)])
+        additions = read_json(report).get("install", [])
+        resolved = {re.sub(r"[-_.]+", "-", item["metadata"]["name"]).lower(): item["metadata"]["version"] for item in additions}
+        changes = {name: version for name, version in resolved.items()
+                   if name in probe["installed"] and probe["installed"][name] != version}
+        if changes:
+            # Change an existing distribution only when requirements.txt needs it and no other
+            # installed distribution's requirement would break.
+            broken = json.loads(capture([str(python), "-I", "-c", CHANGE_PROBE, json.dumps(changes)], 120))
+            if broken:
+                raise SetupError("Required change would break installed packages; environment preserved: "
+                                 + "; ".join(broken))
+            for name, version in sorted(changes.items()):
+                say(f"Change {name} {probe['installed'][name]} -> {version} (required by requirements.txt)")
+        constraints = setup / "constraints.txt"
+        # Exact constraints: the install below does exactly what the resolution reported.
+        constraints.write_text("\n".join(f"{k}=={v}" for k, v in sorted({**probe["installed"], **resolved}.items())), encoding="utf-8")
         # Download exactly the resolver's additions, then install without networking.
         for item in additions:
             name, version = item["metadata"]["name"], item["metadata"]["version"]
-            if re.sub(r"[-_.]+", "-", name).lower() in probe["installed"]:
-                raise SetupError("Resolver would change an existing distribution; environment preserved")
-            pip_run([*args, "download", "--only-binary=:all:", "--no-deps", "--no-input", "--timeout=60", "--retries=2",
-                     "--dest", str(wheels), f"{name}=={version}"])
-        pip_run([*args, "install", "--no-index", "--find-links", str(wheels), *opts])
+            pip_run([*args, "download", *net, "--no-deps", "--dest", str(wheels), f"{name}=={version}"])
+        pip_run([*args, "install", "--no-index", "--find-links", str(wheels), *net, "-c", str(constraints), "-r", str(requirements)])
         probe = json.loads(capture([str(python), "-I", "-c", DEPENDENCY_PROBE, str(requirements)], 120))
         if probe["missing"] or probe["conflicts"]:
             raise SetupError("Dependency verification failed after pip; rerun to inspect partial installation")
@@ -872,7 +904,7 @@ def launch(repo, extra=()):
     from common.env import load_env
     load_env(Path(repo) / ".env")
     apply_runtime(repo)
-    python = venv_python(repo)
+    python = gui_python(repo)
     if not python.is_file():
         raise SetupError("Missing venv. Run setup again.")
     token = uuid.uuid4().hex
@@ -968,6 +1000,7 @@ def main(argv=None):
         repo = select_target(args.install_dir, args.source_dir)
         if args.launch:
             proc = launch(repo, extra)
+            repair_console_shortcut(repo)
             return wait_for_gui(repo, proc) if proc is not None and sys.platform != "win32" else 0
         root = state_root() / "runs"
         root.mkdir(parents=True, exist_ok=True)
@@ -1027,22 +1060,68 @@ def main(argv=None):
     except (SetupError, OSError, ValueError) as exc:
         say(f"Setup incomplete: {exc}")
         if args.launch and sys.platform == "win32":
-            from common.crashlog import show_fatal
-            show_fatal("MyAnalysis", str(exc))
+            show_error("MyAnalysis", str(exc))
         if not args.no_pause and sys.stdin and sys.stdin.isatty():
             with contextlib.suppress(EOFError, KeyboardInterrupt):
                 input("Press Enter to close. / Enter キーで閉じます。")
         return 1
+    except Exception as exc:
+        # The Windows launcher runs under pythonw: a traceback would go nowhere.
+        if not (args.launch and sys.platform == "win32"):
+            raise
+        show_error("MyAnalysis", f"{type(exc).__name__}: {exc}")
+        return 1
+
+
+def show_error(title, text):
+    """A dialog that can be closed without affecting the app. Never raises."""
+    try:
+        from common.crashlog import show_fatal
+    except Exception:  # noqa: BLE001 — a checkout without common/ still gets a dialog
+        with contextlib.suppress(Exception):
+            ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)
+        return
+    show_fatal(title, text)
+
+
+def shortcut_path():
+    return Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/MyAnalysis.lnk"
+
+
+def repair_console_shortcut(repo):
+    """Setups before pythonw pointed the Start menu entry at python.exe, which opens a
+    console. Retarget it only when it still points at this checkout's python.exe."""
+    if sys.platform != "win32" or Path(sys.executable).name.lower() != "python.exe":
+        return False
+    try:
+        link = shortcut_path()
+        if not link.is_file():
+            return False
+        script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                  "(New-Object -ComObject WScript.Shell).CreateShortcut($env:MYANALYSIS_LINK).TargetPath")
+        target = capture(["powershell.exe", "-NoProfile", "-Command", script],
+                         env=dict(os.environ, MYANALYSIS_LINK=str(link)))
+        if not target or os.path.normcase(os.path.abspath(target)) != os.path.normcase(os.path.abspath(venv_python(repo))):
+            return False
+        create_shortcut(repo)
+        return True
+    except Exception:  # noqa: BLE001 — a repair must never stop the launch
+        return False
 
 
 def create_shortcut(repo):
-    command = [str(venv_python(repo)), "-m", "installer.core"] if (Path(repo) / "installer/core.py").is_file() else [sys.executable, str(Path(__file__).resolve())]
+    checkout = (Path(repo) / "installer/core.py").is_file()
+    command = [str(venv_python(repo)), "-m", "installer.core"] if checkout else [sys.executable, str(Path(__file__).resolve())]
     if sys.platform == "win32":
+        # pythonw: no console window whose closing would end the launcher; errors use dialogs.
+        python = gui_python(repo) if checkout else Path(sys.executable).with_name("pythonw.exe")
+        if not python.is_file():
+            python = Path(command[0])
         # Pass all paths through env, never interpolate them into executable code.
         script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:MYANALYSIS_LINK);$s.TargetPath=$env:MYANALYSIS_PY;$s.Arguments=$env:MYANALYSIS_ARGS;$s.WorkingDirectory=$env:MYANALYSIS_TARGET;$s.Save()"
-        link = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/MyAnalysis.lnk"
+        link = shortcut_path()
         link.parent.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, MYANALYSIS_LINK=str(link), MYANALYSIS_PY=command[0], MYANALYSIS_TARGET=str(repo),
+        env = dict(os.environ, MYANALYSIS_LINK=str(link), MYANALYSIS_PY=str(python), MYANALYSIS_TARGET=str(repo),
                    MYANALYSIS_ARGS=subprocess.list2cmdline([*command[1:], "--launch", "--install-dir", str(repo)]))
         capture(["powershell.exe", "-NoProfile", "-Command", script], env=env)
     elif sys.platform.startswith("linux"):

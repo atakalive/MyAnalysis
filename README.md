@@ -31,7 +31,7 @@ The detailed documents under `docs/` are available in Japanese only.
    | macOS | Install `MyAnalysis.pkg`, then open **MyAnalysis** in Applications |
    | Ubuntu / Debian | Install `MyAnalysis.deb` with the graphical package installer, then open **MyAnalysis** from the application menu |
 
-   A terminal shows progress on first launch. Usable Python, Git, checkouts and packages are reused; only missing components are installed. Windows uses python.org Python, never Microsoft Store Python. Complete any OS installer or authentication dialog. Installing the `.pkg`/`.deb` and preparing the app as your normal user are two separate stages.
+   A terminal shows progress on first launch. Usable Python, Git, checkouts and packages are reused; only missing components are installed (an installed package changes version only when a new requirement needs it, and never when another installed package would break). Windows uses python.org Python, never Microsoft Store Python. Complete any OS installer or authentication dialog. Installing the `.pkg`/`.deb` and preparing the app as your normal user are two separate stages.
 
    macOS packages are unsigned: if blocked, allow this specific file in **System Settings → Privacy & Security → Open Anyway**. If Windows SAC or organizational policy blocks execution, read its reason and use the [detailed installation steps](#detailed-installation). OS protection settings are not changed automatically.
 
@@ -208,7 +208,7 @@ A complete environment requires no network, pip or administrator authentication 
 
 | Symptom | What to do |
 |---|---|
-| No window appears with `run.bat` | A dialog shows the cause. If Python is too old, there is only the dialog (nothing is logged). Otherwise a traceback is left in `data/logs/gui-crash-*.log` (logs at warning level and above go to `data/logs/myanalysis.log`). If it says "A required package is missing", run `.venv\Scripts\python -m pip install -r requirements.txt` in the `MyAnalysis` folder (if `.venv` does not exist, redo step 1 of QuickStart). A Windows "pythonw not found" error also means `.venv` is missing. To see details, activate the venv and run `python tool.py` |
+| No window appears with `run.bat` | A dialog shows the cause. If Python is too old, there is only the dialog (nothing is logged). Otherwise a traceback is left in `data/logs/gui-crash-*.log` (logs at warning level and above go to `data/logs/myanalysis.log`). If it says "A required package is missing", run the command shown in the dialog (it names the full path of the Python in `.venv`), or run setup.bat again. `MyAnalysis environment is missing` means `.venv` does not exist (run setup.bat, or redo step 1 of QuickStart). To see details, activate the venv and run `python tool.py` |
 | `'py' is not recognized as an internal or external command`, or `py -3` fails with `Unable to create process` | The launcher may be missing or point to a removed Python. Rerun `setup.bat` to detect or prepare python.org Python. Store builds are excluded; see [detailed installation](#detailed-installation). |
 | The chat says "No AI engine is selected, so nothing can be sent" | No AI engine is configured → step 3 of [QuickStart](#quickstart) |
 | `[error: RuntimeError('Claude Code engine not found…')]` | Install the Claude Code extension or the `claude` command and sign in (→ [AI engines](#ai-engines)). Or point to `claude` with `[claude_code].bin` in `llm_backend/config.toml` or the `CLAUDE_CODE_BIN` environment variable |

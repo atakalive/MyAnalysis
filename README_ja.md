@@ -29,7 +29,7 @@
    | macOS | `MyAnalysis.pkg` を開いて導入後、アプリケーションの **MyAnalysis** を開く |
    | Ubuntu / Debian | `MyAnalysis.deb` をソフトウェアのインストール画面で導入後、アプリメニューの **MyAnalysis** を開く |
 
-   初回は端末に進捗が表示され、既存の Python・Git・本体・パッケージは再利用し、不足分だけを導入する。Windows の Python は python.org 版を使い、Microsoft Store 版は使わない。OS の導入画面が出たときは操作する。`.pkg`・`.deb` の導入と、通常ユーザーでの初回準備は2段階。
+   初回は端末に進捗が表示され、既存の Python・Git・本体・パッケージは再利用し、不足分だけを導入する（入っているパッケージの版は、新しく要るものが求めるときだけ変え、ほかのパッケージが動かなくなるときは変えない）。Windows の Python は python.org 版を使い、Microsoft Store 版は使わない。OS の導入画面が出たときは操作する。`.pkg`・`.deb` の導入と、通常ユーザーでの初回準備は2段階。
 
    macOS の配布物は未署名。拒否された場合は **システム設定 → プライバシーとセキュリティ → このまま開く** でこのファイルだけを許可する。Windows の SAC や組織のポリシーで拒否された場合は、表示された理由を確認し、[詳しい導入手順](#詳しい導入手順)を使う。OS の保護機能は自動変更しない。
 
@@ -208,7 +208,7 @@ python3 -m venv .venv
 
 | 症状 | 対処 |
 |---|---|
-| `run.bat` でウィンドウが出ない | 原因を示すダイアログが出る。Python が古い場合はダイアログだけ（ログには残らない）。それ以外は `data/logs/gui-crash-*.log` に traceback が残る（warning 以上のログは `data/logs/myanalysis.log`）。「必要なパッケージがありません」と出たら `MyAnalysis` フォルダで `.venv\Scripts\python -m pip install -r requirements.txt`（`.venv` が無ければ [詳しい導入手順](#詳しい導入手順)）。Windows の「pythonw が見つからない」エラーも `.venv` が無いとき。詳しく見るには venv を有効にして `python tool.py` |
+| `run.bat` でウィンドウが出ない | 原因を示すダイアログが出る。Python が古い場合はダイアログだけ（ログには残らない）。それ以外は `data/logs/gui-crash-*.log` に traceback が残る（warning 以上のログは `data/logs/myanalysis.log`）。「必要なパッケージがありません」と出たら、ダイアログに出るコマンド（`.venv` の Python の完全なパス付き）を実行するか、setup.bat をもう一度実行する。`MyAnalysis environment is missing` と出たら `.venv` が無い（setup.bat を実行するか [詳しい導入手順](#詳しい導入手順)）。詳しく見るには venv を有効にして `python tool.py` |
 | `'py' は、内部コマンドまたは外部コマンド…として認識されていません`、または `py -3` が `Unable to create process` で失敗する | Microsoft Store 版 Python か、ランチャ無しで入れた Python、またはランチャが消した Python を指している（`py -0p` でパスが見える）。python.org 版を入れて（ランチャは既定で入る）[詳しい導入手順](#詳しい導入手順)からやり直す。Store 版はセットアップ対象外。`setup.bat` を再実行すると公式 Python を検出・準備する |
 | チャットに「AI エンジンが選ばれていないため送信できません」と出る | AI エンジンが設定されていない → [QuickStart](#quickstart) の手順 3 |
 | `[エラー: RuntimeError('Claude Code engine not found…')]` | Claude Code の拡張か `claude` コマンドを入れてサインインする（→ [AI エンジン](#ai-エンジン)）。または `llm_backend/config.toml` の `[claude_code].bin` か環境変数 `CLAUDE_CODE_BIN` で `claude` の場所を指定する |

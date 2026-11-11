@@ -23,6 +23,7 @@ import sys
 import time
 import traceback
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
@@ -597,18 +598,16 @@ class HotReloadController(QObject):
         write_manifest(window)
         self._teardown_watchers(window)
         tool_path = str(repo_root() / "tool.py")
+        python = sys.executable
         kwargs: dict = {}
         if sys.platform == "win32":
-            # windowless 起動（run.bat の pythonw）は再起動も窓なしに保つ。
-            # pythonw に CREATE_NEW_CONSOLE を渡すと使われない空コンソールが
-            # 残ってしまうため、pythonw 起動時は CREATE_NO_WINDOW を使う。
-            # debug 起動（python.exe）は従来どおり新コンソールを開く。
-            if sys.executable.lower().endswith("pythonw.exe"):
-                flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            else:
-                flag = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-            kwargs["creationflags"] = flag
-        subprocess.Popen([sys.executable, tool_path, "--resume-session"], **kwargs)
+            # Windows の再起動は常に窓なし。コンソールの窓を閉じると GUI ごと終わるため、
+            # python.exe で動いていても隣の pythonw.exe で起動する。
+            pythonw = Path(sys.executable).with_name("pythonw.exe")
+            if pythonw.is_file():
+                python = str(pythonw)
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen([python, tool_path, "--resume-session"], **kwargs)
         window._close_all_floats()  # re-dock floats (#56); after Popen, before clear_dirty
         window.clear_session_dirty()  # avoid the closeEvent save prompt
         QApplication.quit()

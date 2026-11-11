@@ -35,17 +35,17 @@ MyAnalysis 本体（アプリのコード）を変更する開発者・コント
 
 ## 2. 開発環境
 
-- **Python 3.11 以上**（標準ライブラリの `tomllib` を使う）。依存パッケージは [README_ja.md の「インストールと起動」](../README_ja.md#インストールと起動) を参照。実行時の依存は `requirements.txt`、テストは `pip install -r requirements-dev.txt`（pytest と tifffile も入る）。
+- **Python 3.11 以上**（標準ライブラリの `tomllib` を使う）。依存パッケージは [README_ja.md の「インストールと起動」](../README_ja.md#インストールと起動) を参照。実行時の依存は `requirements.txt`、テストは `.venv\Scripts\python -m pip install -r requirements-dev.txt`（macOS / Linux は `.venv/bin/python`。pytest と tifffile も入る）。素の `pip install` は PATH 上の別の Python に入り、`.venv` には入らない。
 - `.env` は GUI の起動時に読まれ（R2 同期の前にも毎回読み直す）、既に設定されている環境変数は上書きしない（`common/env.py`）。手で起動した CLI（`python -m llm_bridge engines` 等）は、R2 同期を伴うコマンドを除いて `.env` を読まない。
 
 **起動方法**
 
 | コマンド | 用途 |
 |---|---|
-| `python tool.py` | 開発時はこれ。コンソールに traceback が出る |
+| `python tool.py` | 開発時はこれ。コンソールに traceback が出る。Windows では、再起動（開発 → 再起動・ヘルプ → MyAnalysis を更新）の後のプロセスは `pythonw` でコンソールを持たない（ログは `data/logs`） |
 | `python tool.py --demo` | 合成データの `_demo` タブ付きで起動。`SelectorPanel` / `TrajectoryPanel` / `ImagePanel` の 3 種を使う。データセット不要で、タブ verb（`tab _demo set-split ...` 等）を試せる。`_demo` はデータセットに属さないので snapshot / state は保存されない |
 | `python tool.py --resume-session` | `data/llm_state/reload_manifest.json` からウィンドウ・タブ・チャットを復元する。ホットリロードの `restart` が内部で使う。manifest は読んだ後に削除され、無ければ通常起動になる |
-| `run.bat` | 利用者向けランチャ。リポジトリ直下の `.venv` があれば activate し、`pythonw` でコンソール無しで起動する。起動失敗はダイアログで知らせる（Python の版不足以外は `data/logs/gui-crash-*.log` にも残る） |
+| `run.bat` | 利用者向けランチャ。`.venv\Scripts\pythonw -m installer.core --launch` を起動し、GUI も `pythonw` で起動する（コンソールの窓を出さない。窓を閉じるとプロセスが終わるため）。`.venv` が無ければ setup.bat を案内する。起動失敗はダイアログで知らせる（Python の版不足以外は `data/logs/gui-crash-*.log` にも残る）。スタートメニューの `MyAnalysis` も同じ起動 |
 | `run.sh` | macOS / Linux 用ランチャ（未検証）。`.venv` があればその python を使い、`PATH` に `.venv/bin` を足して、ターミナルの前面で `exec` する。起動失敗はダイアログにならず stderr に出る |
 
 **クラッシュログ** — 未捕捉例外（メインスレッド・Python スレッド）は `data/logs/gui-crash-*.log` に traceback が残る。同じ箇所の例外は 1 回だけ、1 プロセス最大 200 件、Ctrl-C / `SystemExit` は記録しない。フックは `tool.py` の冒頭（`__main__` のときだけ）で入る。Python の版不足はダイアログだけ（フックより前に判定して終了するので、ログには残らない）。import 時の失敗と `main()` の中の起動失敗（`app.exec()` より前）は、原因を示すダイアログを出し、`data/logs/gui-crash-*.log` に traceback を残す（書き込みは best-effort）。warning 以上のログは `data/logs/myanalysis.log`（1 MB で回転、3 世代）。

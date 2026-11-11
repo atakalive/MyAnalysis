@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -216,11 +217,11 @@ def test_never_raises(tmp_path, monkeypatch):
 def test_python_for_pip_prefers_console_python(tmp_path, monkeypatch):
     (tmp_path / "pythonw.exe").write_bytes(b"")
     (tmp_path / "python.exe").write_bytes(b"")
-    monkeypatch.setattr(SU.sys, "executable", str(tmp_path / "pythonw.exe"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "pythonw.exe"))
     assert SU.python_for_pip() == str(tmp_path / "python.exe")
     (tmp_path / "python.exe").unlink()
     assert SU.python_for_pip() == str(tmp_path / "pythonw.exe")
-    monkeypatch.setattr(SU.sys, "executable", str(tmp_path / "python3"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python3"))
     assert SU.python_for_pip() == str(tmp_path / "python3")
 
 

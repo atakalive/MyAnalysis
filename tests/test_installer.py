@@ -133,18 +133,47 @@ def test_dependency_conflict_never_runs_pip(tmp_path, monkeypatch):
         core.ensure_dependencies(tmp_path, sys.executable)
 
 
-def test_resolver_may_not_replace_existing_package(tmp_path, monkeypatch):
-    monkeypatch.setattr(core, "capture", lambda *a, **k: json.dumps(dict(conflicts=[], missing=["pandas"], installed={"numpy": "1.26.4"})))
+def _fake_resolution(tmp_path, monkeypatch, installed, resolved, broken):
+    """capture answers the probes; run records pip calls and writes the dry-run report."""
+    def capture(argv, *a, **k):
+        if core.CHANGE_PROBE in argv:
+            return json.dumps(broken)
+        missing = [] if any("--no-index" in c for c in calls) else ["boto3"]
+        return json.dumps(dict(conflicts=[], missing=missing, installed=installed))
     calls = []
     def run(argv, **kwargs):
         calls.append(argv)
-        assert "--dry-run" in argv
-        core.write_json(tmp_path / "data/setup/resolution.json", {"install": [{"metadata": {"name": "numpy", "version": "2.0"}}]})
+        if "--dry-run" in argv:
+            assert "-c" not in argv   # exact pins would make a needed change unsatisfiable
+            core.write_json(tmp_path / "data/setup/resolution.json",
+                            {"install": [{"metadata": {"name": n, "version": v}} for n, v in resolved.items()]})
+    monkeypatch.setattr(core, "capture", capture)
     monkeypatch.setattr(core, "run", run)
-    with pytest.raises(core.SetupError, match="change an existing"):
+    return calls
+
+
+def test_required_change_to_existing_package_is_made_exactly(tmp_path, monkeypatch):
+    installed = {"numpy": "1.26.4", "python-dateutil": "4.0.0"}
+    calls = _fake_resolution(tmp_path, monkeypatch, installed,
+                             {"boto3": "1.44.0", "python-dateutil": "2.9.0.post0"}, broken=[])
+    said = []
+    monkeypatch.setattr(core, "say", said.append)
+    core.ensure_dependencies(tmp_path, sys.executable)
+    downloads = [c[-1] for c in calls if "download" in c]
+    assert downloads == ["boto3==1.44.0", "python-dateutil==2.9.0.post0"]
+    assert "--no-index" in calls[-1] and "-c" in calls[-1]
+    assert (tmp_path / "data/setup/constraints.txt").read_text().splitlines() == [
+        "boto3==1.44.0", "numpy==1.26.4", "python-dateutil==2.9.0.post0"]
+    assert "Change python-dateutil 4.0.0 -> 2.9.0.post0 (required by requirements.txt)" in said
+
+
+def test_required_change_that_breaks_another_package_is_refused(tmp_path, monkeypatch):
+    calls = _fake_resolution(tmp_path, monkeypatch, {"python-dateutil": "4.0.0"},
+                             {"boto3": "1.44.0", "python-dateutil": "2.9.0.post0"},
+                             broken=["other requires python-dateutil>=3"])
+    with pytest.raises(core.SetupError, match="preserved.*other requires python-dateutil>=3"):
         core.ensure_dependencies(tmp_path, sys.executable)
-    assert len(calls) == 1
-    assert (tmp_path / "data/setup/constraints.txt").read_text() == "numpy==1.26.4"
+    assert len(calls) == 1 and "--dry-run" in calls[0]   # nothing downloaded or installed
 
 
 def test_verified_download_cache_is_offline(tmp_path, monkeypatch):
@@ -298,6 +327,55 @@ def test_missing_dependency_installed_from_wheel_without_changing_existing(tmp_p
     assert core.capture([str(core.venv_python(repo)), "-I", "-c", "import insttest_addition;print(insttest_addition.value)"]) == "1"
 
 
+def _wheel(folder, name, version, requires=()):
+    import zipfile
+    module = name.replace("-", "_")
+    dist = f"{module}-{version}.dist-info/"
+    metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n" + "".join(f"Requires-Dist: {r}\n" for r in requires)
+    with zipfile.ZipFile(folder / f"{module}-{version}-py3-none-any.whl", "w") as archive:
+        archive.writestr(f"{module}/__init__.py", f"version = {version!r}\n")
+        archive.writestr(dist + "METADATA", metadata)
+        archive.writestr(dist + "WHEEL", "Wheel-Version: 1.0\nGenerator: installer-test\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        archive.writestr(dist + "RECORD", "")
+
+
+def test_live_required_downgrade_is_made_and_breaking_one_refused(tmp_path, monkeypatch):
+    """Real pip, local wheels only: an installed base 2.0 must become 1.0 for a new requirement
+    (like python-dateutil 4 for boto3), unless another installed package needs base>=2."""
+    if subprocess.run([sys.executable, "-c", "import ensurepip"], check=False, capture_output=True, timeout=60).returncode:
+        pytest.skip("Live venv test requires ensurepip")
+    monkeypatch.setattr(core, "IMPORT_PROBE", "print('imports OK')")
+    monkeypatch.setattr(core, "QT_PROBE", "print('Qt OK')")
+    index = tmp_path / "index"
+    index.mkdir()
+    _wheel(index, "insttest-base", "1.0")
+    _wheel(index, "insttest-base", "2.0")
+    _wheel(index, "insttest-needs-old", "1.0", ["insttest-base<2"])
+    _wheel(index, "insttest-needs-new", "1.0", ["insttest-base>=2"])
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_FIND_LINKS", str(index))
+    monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
+
+    def make(name, *preinstalled):
+        repo = tmp_path / name
+        repo.mkdir()
+        (repo / "requirements.txt").write_text("insttest-needs-old\n", encoding="utf-8")
+        subprocess.run([sys.executable, "-m", "venv", str(repo / ".venv")], check=True, timeout=120, capture_output=True)
+        subprocess.run([str(core.venv_python(repo)), "-m", "pip", "install", "--disable-pip-version-check", *preinstalled],
+                       check=True, timeout=300, capture_output=True)
+        return repo
+
+    repo = make("downgrade", "insttest-base==2.0")
+    installed = core.ensure_dependencies(repo, core.venv_python(repo))
+    assert installed["insttest-base"] == "1.0" and installed["insttest-needs-old"] == "1.0"
+
+    repo = make("refuse", "insttest-base==2.0", "insttest-needs-new")
+    with pytest.raises(core.SetupError, match="preserved.*insttest-needs-new requires insttest-base>=2"):
+        core.ensure_dependencies(repo, core.venv_python(repo))
+    probe = json.loads(core.capture([str(core.venv_python(repo)), "-I", "-c", core.DEPENDENCY_PROBE, str(repo / "requirements.txt")], 120))
+    assert probe["installed"]["insttest-base"] == "2.0" and "insttest-needs-old" not in probe["installed"]
+
+
 def test_cli_authentication_is_separate_and_acknowledgements_are_per_request(tmp_path, monkeypatch):
     import threading
     from types import SimpleNamespace
@@ -327,3 +405,81 @@ def test_cli_authentication_is_separate_and_acknowledgements_are_per_request(tmp
     thread.join(timeout=5)
     assert len(set(ids)) == 2
     assert all(command[:2] == ["sudo", "-n"] for command in commands)
+
+
+def test_gui_python_is_windowless_on_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert core.gui_python(tmp_path) == tmp_path / ".venv/Scripts/pythonw.exe"
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert core.gui_python(tmp_path) == core.venv_python(tmp_path)
+
+
+def test_launch_starts_gui_with_gui_python(tmp_path, monkeypatch):
+    """A console python.exe GUI dies with its console window; the GUI must use gui_python."""
+    import common.env
+
+    repo = tmp_path / "app"
+    gui = core.gui_python(repo)
+    gui.parent.mkdir(parents=True)
+    gui.write_bytes(b"")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(common.env, "load_env", lambda *a, **k: None)
+    monkeypatch.setattr(core, "apply_runtime", lambda repo: {})
+    seen = []
+
+    class Started(Exception):
+        pass
+
+    def popen(argv, **kwargs):
+        seen.append(argv)
+        raise Started
+
+    monkeypatch.setattr(core.subprocess, "Popen", popen)
+    with pytest.raises(Started):
+        core.launch(repo)
+    assert seen[0][:2] == [str(gui), str(repo / "tool.py")]
+
+
+def _shortcut_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    calls = []
+    monkeypatch.setattr(core, "capture", lambda argv, *a, **k: calls.append(k.get("env", {})) or "")
+    return calls
+
+
+def test_shortcut_targets_pythonw(tmp_path, monkeypatch):
+    calls = _shortcut_env(tmp_path, monkeypatch)
+    repo = tmp_path / "app"
+    (repo / "installer").mkdir(parents=True)
+    (repo / "installer/core.py").write_text("", encoding="utf-8")
+    core.create_shortcut(repo)
+    assert calls[-1]["MYANALYSIS_PY"] == str(core.venv_python(repo))   # no pythonw: keep a working link
+    pythonw = core.gui_python(repo)
+    pythonw.parent.mkdir(parents=True, exist_ok=True)
+    pythonw.write_bytes(b"")
+    core.create_shortcut(repo)
+    assert calls[-1]["MYANALYSIS_PY"] == str(pythonw)
+    assert "-m installer.core --launch --install-dir" in calls[-1]["MYANALYSIS_ARGS"]
+
+
+def test_console_shortcut_repaired_only_for_this_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    repo = tmp_path / "app"
+    target = {"value": str(core.venv_python(repo))}
+    monkeypatch.setattr(core, "capture", lambda *a, **k: target["value"])
+    created = []
+    monkeypatch.setattr(core, "create_shortcut", lambda r: created.append(r))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
+    assert not core.repair_console_shortcut(repo)          # no shortcut
+    link = core.shortcut_path()
+    link.parent.mkdir(parents=True)
+    link.write_bytes(b"lnk")
+    assert core.repair_console_shortcut(repo) and created == [repo]
+    target["value"] = str(tmp_path / "other/.venv/Scripts/python.exe")
+    assert not core.repair_console_shortcut(repo)          # another checkout's shortcut
+    target["value"] = str(core.venv_python(repo))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "pythonw.exe"))
+    assert not core.repair_console_shortcut(repo)          # already windowless
+    assert created == [repo]
