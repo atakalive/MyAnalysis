@@ -10,7 +10,7 @@ import traceback
 import uuid
 from datetime import datetime
 from common.chat_dataset import chat_dataset_value
-from common.filelock import exclusive_lock
+from common.filelock import exclusive_lock, try_exclusive_lock
 from common.paths import atomic_write_text
 from llm_bridge.paths import (
     commands_queue_dir, command_log_path, command_results_dir,
@@ -510,4 +510,95 @@ def start_watcher(window, *, resume_after: float | None = None) -> object:
         # Files skipped by _drain_stale (queued during the rebuild) won't trigger
         # directoryChanged since they already exist — process them explicitly.
         _drain()
+    hold_gui_presence()
     return watcher
+
+
+# QCoreApplication に持たせる属性（モジュールに持たせると Tier 3 の全パージで外れる）。
+GUI_PRESENCE_ATTR = "_myanalysis_gui_presence"
+_PRESENCE_RETRY_ATTR = "_myanalysis_gui_presence_retry"
+_PRESENCE_RETRY_MS = 2000
+
+
+def hold_gui_presence() -> bool:
+    """起動中の GUI のロック（lb_paths.gui_presence_path）を取り、プロセスが終わるまで持つ。
+
+    CLI の rename-dataset が「GUI があるか」をこれで判定する（応答の有無では推定しない）。
+    既に持っていれば何もしない。取れなければ（ほかの GUI が持っている・CLI が改名を直接
+    実行している）2 秒ごとに取り直す。QApplication が無ければ何もしない。never raise.
+    """
+    import contextlib
+    try:
+        from PySide6.QtCore import QCoreApplication, QTimer
+
+        from llm_bridge import paths as lb_paths
+        app = QCoreApplication.instance()
+        if app is None:
+            return False
+        if getattr(app, GUI_PRESENCE_ATTR, None) is not None:
+            return True
+        stack = contextlib.ExitStack()
+        try:
+            held = stack.enter_context(try_exclusive_lock(lb_paths.gui_presence_path()))
+        except OSError:
+            stack.close()
+            held = False
+        if held:
+            setattr(app, GUI_PRESENCE_ATTR, stack)
+            return True
+        stack.close()
+        if not getattr(app, _PRESENCE_RETRY_ATTR, False):   # 取り直しの連鎖は 1 本だけ
+            setattr(app, _PRESENCE_RETRY_ATTR, True)
+            QTimer.singleShot(_PRESENCE_RETRY_MS, _retry_gui_presence)
+        return False
+    except Exception:
+        _log.warning("could not take the GUI presence lock", exc_info=True)
+        return False
+
+
+def _retry_gui_presence() -> None:
+    try:
+        from PySide6.QtCore import QCoreApplication
+        app = QCoreApplication.instance()
+        if app is not None:
+            setattr(app, _PRESENCE_RETRY_ATTR, False)
+    except Exception:
+        return
+    hold_gui_presence()
+
+
+def release_gui_presence() -> None:
+    """hold_gui_presence のロックを離す（テストの後始末用）。never raise."""
+    try:
+        from PySide6.QtCore import QCoreApplication
+        app = QCoreApplication.instance()
+        stack = getattr(app, GUI_PRESENCE_ATTR, None) if app is not None else None
+        if stack is not None:
+            setattr(app, GUI_PRESENCE_ATTR, None)
+            stack.close()
+    except Exception:
+        pass
+
+
+def withdraw(cmd_id: str) -> bool:
+    """キューに積んだまま GUI がまだ取っていないコマンドを取り下げる。
+
+    取り下げられたら True。GUI が先に取った（.processing へ移した）・見つからなければ False。
+    unlink がそのまま取り合いの決着になる（GUI は rename で取るので、両方が成功することはない）。
+    """
+    if not isinstance(cmd_id, str) or not _ID_RE.fullmatch(cmd_id):
+        return False
+    qd = commands_queue_dir()
+    for f in qd.glob(f"*_{cmd_id[:8]}.json"):
+        try:
+            payload = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict) or payload.get("id") != cmd_id:
+            continue
+        try:
+            f.unlink()
+        except OSError:
+            return False
+        return True
+    return False

@@ -948,6 +948,29 @@ def test_reregister_on_unsynced_pc_after_remote_delete_survives(env, pcs):
     assert env.fake.stored()["datasets"]["x"] == {"B": "/b/x_new"}
 
 
+def test_rename_dataset_reaches_other_pc_without_resurrecting_old(pcs):
+    """Issue #132: A で改名して同期 → B が同期すると、新しい名前だけが残り旧名は復活しない。"""
+    a = pcs("A")
+    config.register_dataset("old", "/a/x", config_path=a)
+    config_share.sync(config_path=a)
+    b = pcs("B")
+    config.register_dataset("old", "/b/x", config_path=b)
+    config_share.sync(config_path=b)                  # old = {A, B}
+    a = pcs("A")
+    config_share.sync(config_path=a)
+    config.rename_dataset("old", "new", config_path=a)
+    config_share.sync(config_path=a)
+    b = pcs("B")
+    config_share.sync(config_path=b)
+    reg_b = _datasets_from(b)
+    assert "old" not in reg_b
+    assert reg_b["new"] == {"A": "/a/x", "B": "/b/x"}
+    a = pcs("A")
+    config_share.sync(config_path=a)                  # 収束（A でも旧名が戻らない）
+    assert "old" not in _datasets_from(a)
+    assert _datasets_from(a)["new"] == {"A": "/a/x", "B": "/b/x"}
+
+
 def test_offline_self_host_edit_does_not_beat_later_delete(pcs):
     b = pcs("B")
     config.register_dataset("w", "/b/old", config_path=b)

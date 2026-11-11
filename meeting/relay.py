@@ -664,6 +664,19 @@ class MeetingRelay(QObject):
         cur = getattr(self, "_tab_optout", set())
         self._tab_optout = (cur - v) | (v - c)
 
+    def rename_dataset(self, old: str, new: str) -> None:
+        """データセットの改名（Issue #132）: (dataset, tab) をキーにした公開・既知・opt-out を移す。
+
+        移さないと、開き直したタブを absorb_new_tabs が新しいタブとして共有し、ホストが
+        非公開にしていたタブが公開される。view の dedupe は閉じた DS の分を capture tick が捨てる。"""
+        for attr in ("_published_tabs", "_tab_known", "_tab_optout"):
+            cur = getattr(self, attr, None)
+            if isinstance(cur, set):
+                setattr(self, attr, {(new if d == old else d, t) for d, t in cur})
+        watched = getattr(self, "_watched_ds_until", None)
+        if isinstance(watched, dict) and old in watched:
+            watched[new] = watched.pop(old)
+
     def ds_shared(self, ds) -> bool:
         """共有されるのは開いているデータセットのチャットとタブだけ（Issue #107 B-6）。"""
         if ds is None:

@@ -321,7 +321,7 @@ def test_gui_registry_mutations_request_push():
         for fn in ast.walk(_tree(path)):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            if _calls_attr(fn, ("register_dataset", "unregister_dataset")):
+            if _calls_attr(fn, ("register_dataset", "unregister_dataset", "rename_dataset")):
                 mutating.append((path.name, fn.name))
                 assert _calls_attr(fn, ("request_config_push", "_request_config_push")), \
                     (path.name, fn.name)

@@ -171,6 +171,21 @@ class DatasetTableModel(QAbstractTableModel):
                 self.dataChanged.emit(top, bot)
                 return
 
+    def rename_meta(self, old: str, meta: DatasetMeta) -> None:
+        """Replace the row named *old* in place with *meta* (a renamed dataset)."""
+        for i, m in enumerate(self._metas):
+            if m.name == old:
+                self._metas[i] = meta
+                self.dataChanged.emit(self.index(i, 0), self.index(i, _NCOLS - 1))
+                return
+
+    def set_open_names(self, names) -> None:
+        """Refresh the ● (open in this window) marks."""
+        self._open_names = set(names)
+        if self._metas:
+            self.dataChanged.emit(self.index(0, COL_NAME),
+                                  self.index(len(self._metas) - 1, COL_NAME))
+
     def remove_meta(self, name: str) -> None:
         """Drop the row whose name matches (by name correlation)."""
         for i, m in enumerate(self._metas):
@@ -385,12 +400,15 @@ class OpenDatasetDialog(QDialog):
         self._edit_btn.clicked.connect(self._on_edit_desc)
         self._complete_btn = QPushButton(tr("picker.btn.mark_completed"), detail)
         self._complete_btn.clicked.connect(self._on_toggle_completed)
+        self._rename_btn = QPushButton(tr("picker.btn.rename"), detail)
+        self._rename_btn.clicked.connect(self._on_rename)
         self._delete_btn = QPushButton(tr("picker.btn.delete"), detail)
         self._delete_btn.clicked.connect(self._on_delete)
         btn_row.addWidget(self._add_path_btn)
         btn_row.addWidget(self._refresh_btn)
         btn_row.addWidget(self._edit_btn)
         btn_row.addWidget(self._complete_btn)
+        btn_row.addWidget(self._rename_btn)
         btn_row.addWidget(self._delete_btn)
         detail_layout.addLayout(btn_row)
         detail_layout.addStretch(1)
@@ -558,6 +576,8 @@ class OpenDatasetDialog(QDialog):
             if (m and getattr(m, "completed", False))
             else tr("picker.btn.mark_completed"))
         self._complete_btn.setEnabled(avail)
+        # 改名はフォルダの中の DATASET 行も書き換えるので、この PC から届く行だけ。
+        self._rename_btn.setEnabled(avail)
         # [更新] stays enabled even for unavailable rows (rebuild_meta is a
         # best-effort no-op there). So does [登録を削除] — a row with no path on
         # this host or a vanished directory is exactly what one wants to remove.
@@ -891,6 +911,136 @@ class OpenDatasetDialog(QDialog):
         self._select_by_name(name)
         if _needs_heavy_rebuild(fresh):
             self._start_worker([name])
+
+    def _on_rename(self) -> None:
+        # 登録済みデータセットの名前を変える（Issue #132）。処理は窓の rename_dataset が行う
+        # （開いていれば閉じて、改名して、同じ位置に開き直す。フォルダの中の DATASET 行・
+        # 検索タブ・PC ローカルの状態も移す）。ここは名前の入力・確認・一覧の更新だけ。
+        m = self._current_meta()
+        if m is None or not m.name or not m.available:
+            return
+        rename = getattr(self._main_window, "rename_dataset", None)
+        if rename is None:
+            return
+        old = m.name
+
+        import config
+        from common.paths import validate_identifier_name
+        new = old
+        while True:
+            new, ok = QInputDialog.getText(
+                self, tr("picker.rename.title"), tr("picker.rename.label", name=old), text=new)
+            new = new.strip()
+            if not ok or not new or new == old:
+                return
+            try:
+                validate_identifier_name(new, check_reserved=False)
+            except ValueError as e:
+                QMessageBox.critical(self, tr("picker.rename.title"), str(e))
+                continue
+            if new in config.DATASETS:
+                QMessageBox.critical(self, tr("picker.rename.title"),
+                                     tr("picker.rename.exists", name=new))
+                continue
+            break
+
+        open_names = getattr(self._main_window, "open_dataset_names", list)
+        body = tr("picker.rename.confirm", old=old, new=new)
+        if old in set(open_names()):
+            body += "\n\n" + tr("picker.rename.confirm_open")
+        try:
+            import config_share
+            synced = config_share.is_configured()
+        except Exception:
+            synced = False
+        if synced:
+            body += "\n\n" + tr("picker.rename.confirm_sync")
+        answer = QMessageBox.question(
+            self, tr("picker.rename.title"), body,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        res = rename(old, new)
+        self._open_names = set(open_names())
+        self._model.set_open_names(self._open_names)
+        if not isinstance(res, dict) or res.get("ok") is not True:
+            self._show_rename_error(res if isinstance(res, dict) else {}, old, new)
+            return
+
+        if old in self._live_thumbs:
+            self._live_thumbs[new] = self._live_thumbs.pop(old)
+        fresh = dataset_meta.load_one(new)
+        self._model.rename_meta(old, fresh)
+        self._proxy.invalidate()
+        self._completed_proxy.invalidate()
+        self._sync_completed_section()
+        self._select_by_name(new)
+        if _needs_heavy_rebuild(fresh):
+            self._start_worker([new])
+        notes = self._rename_notes(res, old, new)
+        if notes:
+            QMessageBox.warning(self, tr("picker.rename.title"), "\n\n".join(notes))
+
+    def _show_rename_error(self, res: dict, old: str, new: str) -> None:
+        code = res.get("error")
+        if code == "close-failed":
+            return                      # close_dataset が保存の失敗を警告済み
+        if code == "busy":
+            text = tr("picker.rename.err.busy")
+        elif code == "chat-busy":
+            text = tr("picker.rename.err.chat_busy", name=old)
+        elif code == "exists":
+            text = tr("picker.rename.exists", name=new)
+        elif code == "unknown":
+            text = tr("picker.rename.err.unknown", name=old)
+        elif code == "unreachable":
+            text = tr("picker.rename.err.unreachable", name=old)
+        elif code == "registry":
+            text = tr("picker.rename.err.registry")
+        else:
+            text = tr("picker.rename.failed", error=str(res.get("detail") or code))
+        QMessageBox.warning(self, tr("picker.rename.title"), text)
+
+    @staticmethod
+    def _rename_notes(res: dict, old: str, new: str) -> list[str]:
+        """改名は済んだが利用者に知らせること（書き換えられなかったファイル・旧名の残り・開き直しの失敗）。"""
+        report = res.get("report") if isinstance(res.get("report"), dict) else {}
+        an = report.get("analyses") or {}
+
+        def _lines(items) -> str:
+            items = list(items)
+            shown = items[:20]
+            text = "\n".join(shown)
+            if len(items) > len(shown):
+                text += "\n" + tr("picker.rename.note.more", n=len(items) - len(shown))
+            return text
+
+        notes: list[str] = []
+        failed = [f"{f.get('path')}: {f.get('error')}" for f in an.get("failed") or []]
+        if failed:
+            notes.append(tr("picker.rename.note.failed", files=_lines(failed)))
+        mentions = [f"{x.get('path')}:{x.get('line')}" for x in an.get("mentions") or []]
+        if mentions:
+            notes.append(tr("picker.rename.note.mentions", name=old, places=_lines(mentions)))
+        other = [f"{f.get('path')}: {f.get('error')}"
+                 for f in (report.get("chats") or {}).get("failed") or []]
+        if report.get("work_dir_error"):
+            other.append(str(report["work_dir_error"]))
+        elif report.get("search_history") in ("failed", "unreadable"):
+            other.append(f"chat_search_history.json: {report['search_history']}")
+        for key, status in (report.get("local") or {}).items():
+            if status in ("failed", "unreadable"):
+                other.append(f"{key}: {status}")
+        if other:
+            notes.append(tr("picker.rename.note.other", items=_lines(other)))
+        reopen = res.get("reopen")
+        if isinstance(reopen, str) and reopen.startswith("error:"):
+            notes.append(tr("err.open_dataset.body", dataset=new))
+        elif isinstance(reopen, str) and reopen.startswith("unreadable-session:"):
+            notes.append(tr("err.session_unreadable.body", dataset=new))
+        return notes
 
     def _select_by_name(self, name: str) -> None:
         """name の行を選ぶ。通常の一覧に無ければ完了済みの一覧を展開して選ぶ。"""

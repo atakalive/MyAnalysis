@@ -8,8 +8,9 @@ R2 が運ぶのは「同期ドライブに乗らない repo 側 config」だけ�
 best-effort 原則: 自動経路はクレデンシャル未設定・boto3 未導入・ネット不通・バケットエラー・
 remote 破損のいずれでも例外で呼び出し元を止めない（boto3 は short timeout＋再試行なし）。
 自動経路は 2 種類:
-  - try_sync（双方向）: GUI 起動時（tool.py）と CLI register-dataset の後。
-  - try_push（送信のみ）: GUI での登録・登録削除の直後。gui/config_push.py の ConfigPusher が
+  - try_sync（双方向）: GUI 起動時（tool.py）と CLI register-dataset・rename-host・rename-dataset
+    （GUI が無いとき）の後。
+  - try_push（送信のみ）: GUI での登録・登録削除・名前の変更の直後。gui/config_push.py の ConfigPusher が
     デーモンスレッドで実行する（GUI スレッドを塞がない。ローカルファイル・config.DATASETS には
     触れない）。PC ローカルの push ロックで直列化する。
 明示 CLI（sync/push/pull）はエラーを表に出す。

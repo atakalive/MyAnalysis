@@ -858,6 +858,12 @@ def _rewire_window(window) -> None:
     window.register_command("set-active-dataset", _set_active_ds)
     window.register_command("switch-dataset", _set_active_ds)  # 別名
     window.register_command("close-dataset", lambda name: _do_close_dataset(window, name))
+    # データセットの改名（Issue #132）。CLI の rename-dataset が GUI の起動中に使う（利用者の
+    # 管理操作なので INTERNAL_WINDOW_VERBS。エージェントのプロンプトには載せない）。
+    window.register_command(
+        "rename-dataset",
+        lambda old, new: window.rename_dataset(old, new, from_command=True),
+    )
     # Meeting relay verbs (Issue #42). The relay is resolved at call time via
     # `window._meeting_relay` so a hot-reload re-run of _rewire_window picks up
     # the live relay instance.

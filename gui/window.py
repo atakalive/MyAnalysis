@@ -1343,6 +1343,115 @@ class ToolWindow(QMainWindow):
                 tr("err.session_unreadable.body", dataset=name),
             )
 
+    def rename_dataset(self, old: str, new: str, *, from_command: bool = False) -> dict:
+        """登録済みデータセット old を new へ改名する（Issue #132）。never raise.
+
+        開いていれば閉じてから改名し、メモリ上の名前（チャット・保存の基準・会議共有の
+        オプトアウト）を付け替えて、new で同じ位置に開き直す（前面のデータセットも戻す）。
+        拒否は閉じる前にすべて確かめる。返り値は {"ok": True, "report", "reopen"} か
+        {"ok": False, "error": <コード>, "detail"?}。ダイアログは出さない（close_dataset の
+        保存失敗の警告を除く）— 表示は呼び出し側が決める。
+        """
+        if getattr(self, "_dataset_rename_active", False):
+            return {"ok": False, "error": "busy"}
+        if from_command and QApplication.activeModalWidget() is not None:
+            return {"ok": False, "error": "modal"}
+        cw = self._chat_widget
+        try:
+            if cw is not None and hasattr(cw, "dataset_busy") and cw.dataset_busy(old):
+                return {"ok": False, "error": "chat-busy"}
+        except Exception:
+            _log.debug("dataset_busy failed", exc_info=True)
+        from llm_bridge import dataset_rename
+        reason = dataset_rename.check(old, new)
+        if reason is not None:
+            return {"ok": False, "error": reason}
+        self._dataset_rename_active = True
+        try:
+            return self._rename_dataset_checked(old, new)
+        except Exception as e:                       # never raise（verb・ダイアログの両方から呼ばれる）
+            _log.warning("rename_dataset %r -> %r failed", old, new, exc_info=True)
+            return {"ok": False, "error": "failed", "detail": str(e)}
+        finally:
+            self._dataset_rename_active = False
+
+    def _rename_dataset_checked(self, old: str, new: str) -> dict:
+        import config
+        from llm_bridge import dataset_rename, session
+        was_open = old in self.open_dataset_names()
+        pos = None
+        front = self._current_dataset
+        if was_open:
+            for i in range(self._switcher.count()):
+                if self._switcher.tabData(i) == old:
+                    pos = i
+                    break
+            try:
+                if self.close_dataset(old) < 0:
+                    return {"ok": False, "error": "close-failed"}   # 警告は close_dataset が出し済み
+            except LookupError:
+                was_open = False
+        try:
+            report = dataset_rename.rename_dataset(old, new)
+        except Exception as e:
+            code = e.code if isinstance(e, dataset_rename.RenameRefused) else "failed"
+            if code == "failed":
+                _log.warning("rename_dataset %r -> %r failed", old, new, exc_info=True)
+            try:
+                config.reload_datasets()
+            except Exception:
+                pass
+            if was_open and old in config.DATASETS:
+                self._reopen_dataset(old, pos, front)    # 登録簿は変わっていない → 元に戻す
+            out = {"ok": False, "error": code}
+            if code == "failed":
+                out["detail"] = str(e)
+            return out
+        # メモリ上の名前を付け替える（開き直す前に。開き直しが手元のチャットを新しい名前で拾う）。
+        try:
+            session.rename_dataset_state(old, new)
+        except Exception:
+            _log.warning("rename_dataset_state failed", exc_info=True)
+        if self._chat_widget is not None and hasattr(self._chat_widget, "rename_dataset"):
+            try:
+                self._chat_widget.rename_dataset(old, new)
+            except Exception:
+                _log.warning("chat rename_dataset failed", exc_info=True)
+        relay = getattr(self, "_meeting_relay", None)
+        if relay is not None and hasattr(relay, "rename_dataset"):
+            try:
+                relay.rename_dataset(old, new)
+            except Exception:
+                _log.warning("meeting relay rename_dataset failed", exc_info=True)
+        self.request_config_push()               # tombstone と新しい名前を R2 へ（送信のみ）
+        reopen = self._reopen_dataset(new, pos, front) if was_open else None
+        return {"ok": True, "report": report, "reopen": reopen}
+
+    def _reopen_dataset(self, name: str, pos: int | None, front: str | None):
+        """改名の後（失敗なら元の名前で）開き直し、switcher の位置と前面を戻す。open-dataset の結果を返す。"""
+        if not self.has_command("open-dataset"):
+            return None
+        try:
+            res = self.dispatch_command("open-dataset", name=name)
+        except Exception as e:
+            _log.warning("open-dataset %r failed after rename", name, exc_info=True)
+            return f"error:{name}:{e}"
+        if not (isinstance(res, str) and res.startswith("error:")):
+            self.request_chat_index_update("open")
+        if pos is not None:
+            for i in range(self._switcher.count()):
+                if self._switcher.tabData(i) == name:
+                    if i != pos and 0 <= pos < self._switcher.count():
+                        self._suppress_switch = True
+                        try:
+                            self._switcher.moveTab(i, pos)   # tabMoved → _on_dataset_tab_moved が _groups を並べ直す
+                        finally:
+                            self._suppress_switch = False
+                    break
+        if front is not None and front != name and front in self.open_dataset_names():
+            self.set_active_dataset(front)
+        return res
+
     def _restore_last_session(self) -> None:
         """Restore the last saved workspace (which datasets were open + active).
 

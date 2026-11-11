@@ -68,6 +68,9 @@ def _isolate_pc_local_state(monkeypatch, tmp_path):
     monkeypatch.setattr(
         lb_paths, "personas_path", lambda: tmp_path / "personas.json"
     )
+    # データセットの改名（Issue #132）が属性で引く PC ローカルの状態。
+    monkeypatch.setattr(lb_paths, "active_state_path", lambda: tmp_path / "active.json")
+    monkeypatch.setattr(lb_paths, "gui_presence_path", lambda: tmp_path / "gui.lock")
     # チャットの関連検索の埋め込み索引（Issue #125）。呼び出し側は lb_paths.chat_index_dir() と属性で引く。
     monkeypatch.setattr(lb_paths, "chat_index_dir", lambda: tmp_path / "chat_index")
     # 数式描画モジュール（MathJax）の導入先も PC ローカルの状態（Issue #123）。呼び出し側は
@@ -78,6 +81,18 @@ def _isolate_pc_local_state(monkeypatch, tmp_path):
     # embed_model.install_root() と属性で引く。embed_model は numpy を関数の中で import するので軽い。
     from common import embed_model
     monkeypatch.setattr(embed_model, "install_root", lambda: tmp_path / "embeddings")
+
+
+@pytest.fixture(autouse=True)
+def _release_gui_presence():
+    """commands.start_watcher が QApplication に持たせる GUI のロック（Issue #132）をテストごとに離す。
+
+    QApplication はテストをまたいで 1 つなので、離さないと次のテストの tmp のロックを取らない。"""
+    yield
+    import sys
+    cmds = sys.modules.get("llm_bridge.commands")
+    if cmds is not None and sys.modules.get("PySide6.QtCore") is not None:
+        cmds.release_gui_presence()
 
 
 @pytest.fixture(autouse=True)

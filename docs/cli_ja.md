@@ -22,6 +22,7 @@ python -m llm_bridge <verb> ...
 | `register-dataset` | `<名前> <絶対パス> [--host H] [--format csv_per_subdir\|custom] [--no-open]` | 不要 | データセットの登録（→ [登録](usage_ja.md#登録)） |
 | `host` | — | 不要 | この PC の登録簿のキー（`host`）と、照合に使う別名（`aliases`）を JSON で出す |
 | `rename-host` | `<旧キー> [--to 新キー] [--dry-run]` | 不要 | 旧キーの登録を新キー（既定はこの PC のキー）へ移し、旧キーを削除の記録つきで消す。新キーに別のパスがあるデータセットは触らない |
+| `rename-dataset` | `<旧名> <新名>` | 起動中なら任せる | 登録済みデータセットの名前を変える（→ [名前の変更](usage_ja.md#登録)）。GUI が起動していれば GUI に任せ（開いていれば閉じて新しい名前で開き直す）、起動していなければ自分で行い、その後 R2 と双方向同期する。結果は JSON（`via` は `gui` / `direct`）。書き換えられなかったファイルと、旧名が残っている場所は stderr に `warning:` で出す。拒否（新しい名前が登録済み・フォルダに届かない・チャットが応答中など）は終了コード 1 で、何も変えない |
 | `engines` | — | 不要 | AI エンジンの導入状況 |
 | `doctor` | `[--dataset DS] [--repair] [--rescue] [--cache DIR] [--log FILE]` | 不要 | 同期ドライブ上のファイルの点検（→ [doctor](troubleshooting_ja.md#doctor点検と修復)） |
 | `chat-recall` | `<問い…> [--dataset DS \| --all] [-k N] [--archived] [--json] [--update [--budget 秒]] [--expand]` | 不要 | 保存済みチャットの意味検索（実験的・既定オフ）。オフ・未導入なら終了コード 2。既定は索引を読むだけで、索引がチャットより遅れていれば stderr に知らせる。`--update` は検索の前に差分更新する（ほかのプロセスが更新中なら飛ばす。`--budget` 秒（既定 60）を目安に打ち切る。始めたセッションの埋め込みは終えて公開し、残りは次回）。範囲は `--all` / `--dataset` → チャットのデータセット → 登録済みの全データセットの順（前面のデータセットには倒れない） |

@@ -415,6 +415,124 @@ def _cmd_chat_index(args) -> int:
     return 1 if failed else 0
 
 
+_RENAME_WAIT_S = 30.0          # GUI が取るまで待つ。取らなければ取り下げる
+_RENAME_WAIT_MORE_S = 300.0    # GUI が取った後（閉じる・改名・開き直す）の追加の待ち
+_RENAME_ERRORS = {
+    "invalid": "the new name is not valid (no spaces, '/', backslash, leading '.' or control "
+               "characters)",
+    "same": "the names are the same",
+    "registry": "datasets.local.json could not be read",
+    "unknown": "{old!r} is not registered",
+    "exists": "{new!r} is already registered",
+    "unreachable": "the folder of {old!r} is not reachable from this PC; rename it on a PC "
+                   "where the dataset is available",
+    "busy": "another rename is in progress in the GUI",
+    "modal": "a dialog is open in the GUI; close it and retry",
+    "chat-busy": "a chat of {old!r} is generating a reply; retry when it has finished",
+    "close-failed": "the GUI could not save the layout of {old!r}, so it was not closed "
+                    "(see the GUI); nothing was renamed",
+}
+
+
+def _rename_error(code, old: str, new: str, detail=None) -> str:
+    text = _RENAME_ERRORS.get(code)
+    if text is None:
+        text = f"rename failed: {detail}" if detail else f"rename failed ({code})"
+    return f"error: cannot rename {old!r} to {new!r}: " + text.format(old=old, new=new)
+
+
+def _print_rename_warnings(report: dict) -> None:
+    old = report.get("old")
+    an = report.get("analyses") or {}
+    for f in an.get("failed") or []:
+        print(f"warning: DATASET not updated in {f.get('path')}: {f.get('error')}",
+              file=sys.stderr)
+    for m in an.get("mentions") or []:
+        print(f"warning: {m.get('path')}:{m.get('line')}: still contains the old name "
+              f"{old!r} (not changed; edit it if it means this dataset)", file=sys.stderr)
+    for f in (report.get("chats") or {}).get("failed") or []:
+        print(f"warning: chat file not updated: {f.get('path')}: {f.get('error')}",
+              file=sys.stderr)
+    if report.get("work_dir_error"):
+        print(f"warning: work_dir not resolved; chats and search history not updated: "
+              f"{report['work_dir_error']}", file=sys.stderr)
+    elif report.get("search_history") in ("failed", "unreadable"):
+        print(f"warning: chat_search_history.json not updated "
+              f"({report['search_history']})", file=sys.stderr)
+    for key, status in (report.get("local") or {}).items():
+        if status in ("failed", "unreadable"):
+            print(f"warning: PC-local state {key} not updated ({status})", file=sys.stderr)
+
+
+def _rename_dataset_cli(old: str, new: str) -> int:
+    """rename-dataset: GUI が起動していれば window verb に任せ、無ければ自分で改名する（Issue #132）。
+
+    GUI の有無は lb_paths.gui_presence_path のロックで判定する（応答の有無では推定しない。止まって
+    いる GUI の裏で登録簿を書き換えると、開いているデータセットの保存が失敗し続けるため）。"""
+    from common.filelock import try_exclusive_lock
+    from llm_bridge import dataset_rename
+    from llm_bridge import paths as lb_paths
+
+    reason = dataset_rename.check(old, new)
+    if reason is not None:
+        print(_rename_error(reason, old, new), file=sys.stderr)
+        return 1
+    with try_exclusive_lock(lb_paths.gui_presence_path()) as no_gui:
+        if no_gui:
+            # 改名の間はロックを持つ（その間に起動した GUI は取れるまで取り直す）。
+            try:
+                report = dataset_rename.rename_dataset(old, new)
+            except dataset_rename.RenameRefused as e:
+                print(_rename_error(e.code, old, new), file=sys.stderr)
+                return 1
+            except Exception as e:
+                print(_rename_error("failed", old, new, detail=e), file=sys.stderr)
+                return 1
+    if no_gui:
+        sync = None
+        try:
+            import config_share
+            sync = config_share.try_sync()
+        except Exception:
+            pass
+        _print_rename_warnings(report)
+        print(json.dumps({"via": "direct", **report, "sync": sync},
+                         ensure_ascii=False, indent=2))
+        return 0
+
+    cmd_id = commands.submit("window", None, "rename-dataset", {"old": old, "new": new})
+    entry = commands.wait_for(cmd_id, timeout=_RENAME_WAIT_S)
+    if entry is None:
+        if commands.withdraw(cmd_id):
+            print("error: the running GUI did not take the request; nothing was changed "
+                  "(retry when the GUI is responsive)", file=sys.stderr)
+            return 1
+        entry = commands.wait_for(cmd_id, timeout=_RENAME_WAIT_MORE_S)
+        if entry is None:
+            print("error: the GUI is still processing the rename; check the GUI",
+                  file=sys.stderr)
+            return 1
+    if entry.get("status") != "ok":
+        print(f"error: the GUI could not run the rename: {entry.get('status')}: "
+              f"{entry.get('error')}", file=sys.stderr)
+        return 1
+    result = entry.get("result")
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        code = result.get("error") if isinstance(result, dict) else None
+        detail = result.get("detail") if isinstance(result, dict) else result
+        print(_rename_error(code, old, new, detail=detail), file=sys.stderr)
+        return 1
+    report = result.get("report") if isinstance(result.get("report"), dict) else {}
+    _print_rename_warnings(report)
+    reopen = result.get("reopen")
+    if isinstance(reopen, str) and reopen.startswith(("error:", "unreadable-session:")):
+        print(f"warning: renamed, but reopening {new!r} in the GUI returned {reopen}",
+              file=sys.stderr)
+    print(json.dumps({"via": "gui", **report, "reopen": reopen},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _harden_stdio()
     parser = argparse.ArgumentParser(prog="python -m llm_bridge")
@@ -462,6 +580,11 @@ def main(argv: list[str] | None = None) -> int:
     p_rh.add_argument("--to", default=None, help="New host key (default: this PC's key)")
     p_rh.add_argument("--dry-run", action="store_true", default=False,
                       help="Only report what would change")
+    p_rd = sub.add_parser(
+        "rename-dataset",
+        help="Rename a registered dataset (via the running GUI if there is one)")
+    p_rd.add_argument("old", help="Current dataset name")
+    p_rd.add_argument("new", help="New dataset name")
 
     # description / completed はユーザーが決める値。help= を省いて --help から隠し、
     # エージェントが verb を発見して勝手に meta.json を書きに行くのを防ぐ（verb 自体は
@@ -758,6 +881,9 @@ def main(argv: list[str] | None = None) -> int:
         res["sync"] = sync
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
+
+    if args.cmd == "rename-dataset":
+        return _rename_dataset_cli(args.old, args.new)
 
     if args.cmd == "register-dataset":
         from config import register_dataset

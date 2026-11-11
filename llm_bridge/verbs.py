@@ -32,6 +32,7 @@ WINDOW_VERBS: dict[str, str] = {
 INTERNAL_WINDOW_VERBS: dict[str, str] = {
     "chat-inject": "text=<text> sender=<name> [session=<id>] — post a guest message",
     "chat-list-sessions": "— chat session summaries",
+    "rename-dataset": "old=<ds> new=<ds> — rename a registered dataset (used by the CLI rename-dataset)",
     "meeting-start": "[ttl_sec=10800] [lan=true] — start meeting share",
     "meeting-token": "— current meeting token",
     "meeting-lan-link": "— LAN deep link",

@@ -85,7 +85,8 @@ GUI と CLI はファイルシステムで連携する（Windows / POSIX 両対�
 
 例外と補足:
 
-- `window` / `tab` 以外のサブコマンドはこのキューを通らない（例外は `register-dataset` の自動オープン。この PC 向けの登録では、`--no-open` を付けない限り GUI の起動有無に関係なく `open-dataset` を積み、最大 10 秒待つ。GUI が起動していなければ次回起動時に `stale` として捨てられる）。
+- `window` / `tab` 以外のサブコマンドはこのキューを通らない（例外は `register-dataset` の自動オープンと `rename-dataset`。`register-dataset` は、この PC 向けの登録では、`--no-open` を付けない限り GUI の起動有無に関係なく `open-dataset` を積み、最大 10 秒待つ。GUI が起動していなければ次回起動時に `stale` として捨てられる）。
+- `rename-dataset` は GUI の有無を `data/llm_state/gui.lock` で判定する。GUI はキューを見始めるときにこのロックを待たずに取り、プロセスが終わるまで持つ（取れなければ 2 秒ごとに取り直す。`QApplication` の属性に持たせるので Tier 3 でも外れない）。CLI は、ロックが取れれば GUI は無いとしてロックを持ったまま自分で改名し、取れなければ内部の window verb `rename-dataset` を積んで最大 30 秒待つ。GUI が取らなければキューから取り下げて（`commands.withdraw`）何も変えずに終わり、取った後なら最大 300 秒まで待つ。応答の有無で GUI の有無を推定しないのは、止まっている GUI の裏で登録簿を書き換えると、開いているデータセットの保存が失敗し続けるため。この仕組みより前に起動した GUI はロックを持たないので、更新した後は GUI を再起動してから使う。
 - `malformed` の行の `id` はファイル名から取った 8 文字のヒントなので、`--wait` はそれに一致せずタイムアウトになる。
 - 読み取り系（`active` / `state` / `list-open-datasets` / `list-analyses`）は GUI が書いた `active.json` や `<work_dir>` 下の state ファイルを直接読む。
 - 注釈（`annotate` / `clear-annotations`）は CLI が `annotations.json` を直接書き、GUI はディレクトリ監視で反映する。
@@ -526,7 +527,7 @@ python -m devtools.mount_probe --describe-only   # FS 判定だけ表示
 | `MYANALYSIS_RCLONE_CACHE` / `MYANALYSIS_RCLONE_LOG` | `doctor` と `devtools.mount_probe` で `--cache` / `--log` を省略したときの rclone の VFS キャッシュ / ログの場所（OS の環境変数。`.env` からは読まない） |
 | `LLM_BACKEND` | バックエンドの全体既定の選択を上書きする（`config.toml` より優先。チャット単位のエンジン上書きには効かない） |
 | `CLAUDE_CODE_BIN` / `CODEX_BIN` | claude / codex の実行ファイル（`config.toml` の `bin` が空のときに使われる） |
-| `R2_AUTOSYNC` | `0` で R2 の自動同期（起動時と CLI の `register-dataset`・`rename-host` の後の双方向同期、GUI での登録・登録削除の後の送信）を止める。手動の `config-*` は残る |
+| `R2_AUTOSYNC` | `0` で R2 の自動同期（起動時と CLI の `register-dataset`・`rename-host`・`rename-dataset`（GUI が起動していないとき）の後の双方向同期、GUI での登録・登録削除・名前の変更の後の送信）を止める。手動の `config-*` は残る |
 
 ### 9.5 旧形式の登録簿からの移行
 

@@ -137,6 +137,35 @@ def unregister_dataset(name: str, *, config_path: Path | None = None) -> dict[st
     return dict(removed)
 
 
+def rename_dataset(old: str, new: str, *, config_path: Path | None = None) -> dict:
+    """登録簿の OLD を NEW へ改名する（全ホストのパスごと移す。ファイルに書くだけ）。
+
+    NEW が既に登録されていれば ValueError（統合はしない）、OLD が無ければ KeyError。
+    R2 同期のため、OLD の全ホストに削除の tombstone を、NEW の各ホストに登録時刻を、
+    登録簿のロックの中で書込の前に記録する（和集合のマージで OLD が復活しないように、
+    また過去に NEW を削除した tombstone に負けないように）。
+    Returns {"old", "new", "hosts": {HOST: path}}.
+    """
+    validate_identifier_name(new, check_reserved=False)
+    if old == new:
+        raise ValueError("OLD and NEW are the same dataset name")
+
+    import config_share  # lazy: config_share imports config
+
+    with registry_transaction(config_path=config_path) as (registry, writer):
+        if old not in registry:
+            raise KeyError(f"Unknown dataset {old!r}")
+        if new in registry:
+            raise ValueError(f"dataset {new!r} is already registered")
+        per_host = registry.pop(old)
+        registry[new] = per_host
+        config_share.note_deleted(old, per_host)
+        for host in per_host:
+            config_share.note_registered(new, host)
+        writer(registry)
+    return {"old": old, "new": new, "hosts": dict(per_host)}
+
+
 def rename_host(
     old: str,
     new: str | None = None,

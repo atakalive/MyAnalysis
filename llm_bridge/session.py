@@ -111,6 +111,18 @@ def forget_dataset(name: str) -> None:
     _unreadable.pop(name, None)
 
 
+def rename_dataset_state(old: str, new: str) -> None:
+    """データセットの改名: チャットの baseline と直前の保存の記録を new へ移し、old を忘れる。
+
+    窓が old を閉じてから（close_dataset が forget_dataset 済み）、new で開き直す前に呼ぶ。
+    baseline を移すので、開き直したときに手元のチャットとディスクの版の関係がそのまま続く。"""
+    for (ds, sid) in [k for k in _chat_baseline if k[0] == old]:
+        _chat_baseline[(new, sid)] = _chat_baseline.pop((ds, sid))
+    if old in _last_skipped:
+        _last_skipped[new] = _last_skipped.pop(old)
+    forget_dataset(old)
+
+
 def _spec_to_tab(spec: dict, work_dir: Path, tab=None) -> dict | None:
     """Reduce a live tab's session_spec to its persisted form.
 
@@ -749,6 +761,38 @@ def read_last_window() -> dict:
     except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def rename_in_last_window(old: str, new: str) -> str:
+    """last_window.json の datasets と active の old を new にする（データセットの改名）。never raise.
+
+    返り値: "rewritten" / "unchanged" / "unreadable"（壊れていて守った）/ "failed"。"""
+    from llm_bridge import paths as lb_paths
+    try:
+        path = lb_paths.last_window_path()
+        status, data = read_json_classified(path)
+        if status == "absent":
+            return "unchanged"
+        if status != "ok":
+            return "unreadable"
+        names = data.get("datasets")
+        changed = False
+        if isinstance(names, list) and old in names:
+            out: list = []
+            for n in names:
+                n = new if n == old else n
+                if n not in out:
+                    out.append(n)
+            data["datasets"] = out
+            changed = True
+        if data.get("active") == old:
+            data["active"] = new
+            changed = True
+        if not changed:
+            return "unchanged"
+    except (OSError, ValueError, TypeError):
+        return "failed"
+    return "rewritten" if lb_paths._write_state_json(path, data) else "failed"
 
 
 def _is_live_chat(sess) -> bool:

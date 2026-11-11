@@ -179,6 +179,40 @@ def note_recent_dataset(name: str) -> None:
     _write_state_json(path, data)
 
 
+def rename_recent_dataset(old: str, new: str) -> str:
+    """MRU の old を、開いた時刻を保ったまま new へ移す（データセットの改名）。never raise.
+
+    返り値: "rewritten" / "unchanged"（old が無い）/ "unreadable"（壊れていて守った）/ "failed"。"""
+    from common.paths import read_json_classified
+    try:
+        path = recent_datasets_path()
+        status, raw = read_json_classified(path)
+        if _preserve_unreadable(path, status):
+            return "unreadable"
+        raw = raw if status == "ok" else {}
+        data = {
+            k: v for k, v in raw.items()
+            if isinstance(k, str) and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+        }
+        if old not in data:
+            return "unchanged"
+        data[new] = data.pop(old)
+    except (OSError, ValueError, TypeError):
+        return "failed"
+    return "rewritten" if _write_state_json(path, data) else "failed"
+
+
+def gui_presence_path() -> Path:
+    """Return data/llm_state/gui.lock — 起動中の GUI が持ち続けるロック（データセットの改名）。
+
+    GUI はコマンドのキューを見始めるときに待たないロックで取り、プロセスが終わるまで離さない。
+    CLI の rename-dataset は、これが取れれば GUI は無いとして自分で改名し（改名の間は持つ）、
+    取れなければ GUI に window verb で任せる。呼び出し側は属性で引く（テストが差し替える）。
+    """
+    return global_state_dir() / "gui.lock"
+
+
 def last_window_path() -> Path:
     """Return data/llm_state/last_window.json (file may not exist yet).
 

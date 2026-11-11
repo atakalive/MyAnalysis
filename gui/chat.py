@@ -2460,6 +2460,26 @@ class ChatWidget(QWidget):
             self._switch_active_composer(prev_id)
         return adopted
 
+    def rename_dataset(self, old: str, new: str) -> None:
+        """データセットの改名（Issue #132）: old のチャットと、名前で引いている状態を new へ移す。
+
+        窓が old を閉じた後・new で開き直す前に呼ぶ。閉じたデータセットのチャットも
+        メモリに残っているので、付け替えないと保存されない（未登録の名前は保存が飛ばす）。"""
+        for s in self._sessions:
+            if s.dataset == old:
+                s.dataset = new
+            spec = getattr(s, "search_spec", None)
+            if isinstance(spec, dict) and spec.get("dataset") == old:
+                s.search_spec = {**spec, "dataset": new}
+        self._deleted = {(new if d == old else d, sid) for d, sid in self._deleted}
+        if old in self._last_active_by_ds:
+            self._last_active_by_ds[new] = self._last_active_by_ds.pop(old)
+        if self._current_dataset == old:
+            self._current_dataset = new
+        self._rebuild_tab_bar()
+        if self._active.dataset == new:
+            self._render_session(self._active)
+
     # ----- send / receive -----
 
     def _on_send(self) -> None:
